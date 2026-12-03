@@ -2,7 +2,6 @@ package app;
 
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
-import java.util.concurrent.Executors;
 
 import app.controller.ShopController;
 import app.service.ShopService;
@@ -23,9 +22,6 @@ public class Main {
 
         server.createContext("/ping", new PingHandler());
         server.createContext("/", new ShopController(shopService));
-
-        server.setExecutor(
-                Executors.newVirtualThreadPerTaskExecutor());
 
         server.start();
 
