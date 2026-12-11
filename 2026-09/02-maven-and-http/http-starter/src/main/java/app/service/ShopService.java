@@ -2,27 +2,36 @@ package app.service;
 
 import app.model.*;
 import app.exception.ShopException;
+import app.repository.ProductRepository;
+import app.repository.OrderRepository;
+
+import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.util.*;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
 
 import static app.exception.ShopException.Kind.*;
 
+@Service
 public class ShopService {
 
-    private final Map<Integer, Product> products =
-            new HashMap<>();
+    private final ProductRepository productRepository;
+    private final OrderRepository orderRepository;
 
-    private final Map<Integer, Order> orders =
-            new HashMap<>();
+    public ShopService(
+            ProductRepository productRepository,
+            OrderRepository orderRepository
+    ) {
+        this.productRepository = productRepository;
+        this.orderRepository = orderRepository;
+    }
 
-    private int nextProduct = 1;
-    private int nextOrder = 1;
 
+    public synchronized Product product(int id) {
 
-    public Product product(int id) {
-
-        Product product = products.get(id);
+        Product product = productRepository.findById(id);
 
         if (product == null) {
             throw new ShopException(
@@ -35,9 +44,9 @@ public class ShopService {
     }
 
 
-    public Order order(int id) {
+    public synchronized Order order(int id) {
 
-        Order order = orders.get(id);
+        Order order = orderRepository.findById(id);
 
         if (order == null) {
             throw new ShopException(
@@ -50,12 +59,12 @@ public class ShopService {
     }
 
 
-    public List<Product> products(
+    public synchronized List<Product> products(
             String name,
             Boolean inStock
     ) {
 
-        return products.values().stream()
+        return productRepository.findAll().stream()
                 .filter(p -> name == null ||
                         p.name().toLowerCase(Locale.ROOT)
                                 .contains(name.toLowerCase(Locale.ROOT)))
@@ -66,13 +75,13 @@ public class ShopService {
     }
 
 
-    public List<Order> orders(
+    public synchronized List<Order> orders(
             OrderType type,
             OrderStatus status,
             Integer productId
     ) {
 
-        return orders.values().stream()
+        return orderRepository.findAll().stream()
                 .filter(o -> type == null ||
                         o.getType() == type)
                 .filter(o -> status == null ||
@@ -115,20 +124,18 @@ public class ShopService {
                 stock
         );
 
-        products.put(id, product);
-
-        return product;
+        return productRepository.save(product);
     }
 
 
-    public Product createProduct(
+    public synchronized Product createProduct(
             String name,
             BigDecimal price,
             int stock
     ) {
 
         return saveProduct(
-                nextProduct++,
+                productRepository.nextId(),
                 name,
                 price,
                 stock
@@ -136,7 +143,7 @@ public class ShopService {
     }
 
 
-    public Product updateProduct(
+    public synchronized Product updateProduct(
             int id,
             String name,
             BigDecimal price,
@@ -149,21 +156,18 @@ public class ShopService {
     }
 
 
-    public void deleteProduct(int id) {
+    public synchronized void deleteProduct(int id) {
 
         product(id);
 
-        boolean hasOrders = orders.values().stream()
-                .anyMatch(o -> o.getProductId() == id);
-
-        if (hasOrders) {
+        if (orderRepository.existsByProductId(id)) {
             throw new ShopException(
                     CONFLICT,
                     "Product has orders"
             );
         }
 
-        products.remove(id);
+        productRepository.deleteById(id);
     }
 
 
@@ -202,20 +206,18 @@ public class ShopService {
 
         order.validateQuantity();
 
-        orders.put(id, order);
-
-        return order;
+        return orderRepository.save(order);
     }
 
 
-    public Order createOrder(
+    public synchronized Order createOrder(
             int productId,
             int quantity,
             OrderType type
     ) {
 
         return saveOrder(
-                nextOrder++,
+                orderRepository.nextId(),
                 productId,
                 quantity,
                 type
@@ -234,7 +236,7 @@ public class ShopService {
     }
 
 
-    public Order updateOrder(
+    public synchronized Order updateOrder(
             int id,
             int productId,
             int quantity,
@@ -252,15 +254,15 @@ public class ShopService {
     }
 
 
-    public void deleteOrder(int id) {
+    public synchronized void deleteOrder(int id) {
 
         requireNew(order(id));
 
-        orders.remove(id);
+        orderRepository.deleteById(id);
     }
 
 
-    public Order checkout(int id) {
+    public synchronized Order checkout(int id) {
 
         Order order = order(id);
 
@@ -285,7 +287,8 @@ public class ShopService {
                 product.stock() - order.getQuantity()
         );
 
-        products.put(product.id(), updatedProduct);
+        productRepository.save(updatedProduct);
+        orderRepository.save(order);
 
         return order;
     }
