@@ -55,7 +55,7 @@ public class ShopService {
             );
         }
 
-        return order;
+        return order.copy();
     }
 
 
@@ -89,6 +89,7 @@ public class ShopService {
                 .filter(o -> productId == null ||
                         o.getProductId() == productId)
                 .sorted(Comparator.comparingInt(Order::getId))
+                .map(Order::copy)
                 .toList();
     }
 
@@ -206,7 +207,9 @@ public class ShopService {
 
         order.validateQuantity();
 
-        return orderRepository.save(order);
+        orderRepository.save(order);
+
+        return order.copy();
     }
 
 
@@ -290,6 +293,6 @@ public class ShopService {
         productRepository.save(updatedProduct);
         orderRepository.save(order);
 
-        return order;
+        return order.copy();
     }
 }

@@ -35,8 +35,6 @@ class ShopServiceTest {
         );
     }
 
-
-    // Создание товара
     @Test
     void shouldCreateProduct() {
 
@@ -55,8 +53,6 @@ class ShopServiceTest {
         );
     }
 
-
-    // Изменение товара
     @Test
     void shouldUpdateProduct() {
 
@@ -82,8 +78,6 @@ class ShopServiceTest {
         );
     }
 
-
-    // Удаление товара
     @Test
     void shouldDeleteProduct() {
 
@@ -102,7 +96,6 @@ class ShopServiceTest {
     }
 
 
-    // Некорректная цена
     @ParameterizedTest
     @ValueSource(strings = {
             "-100", "-1", "0",
@@ -127,8 +120,6 @@ class ShopServiceTest {
         );
     }
 
-
-    // Граничные значения цены
     @ParameterizedTest
     @ValueSource(strings = {
             "0.01", "1000000000"
@@ -148,7 +139,6 @@ class ShopServiceTest {
     }
 
 
-    // Отрицательное количество товара
     @Test
     void shouldRejectNegativeStock() {
 
@@ -165,7 +155,6 @@ class ShopServiceTest {
     }
 
 
-    // Нулевой остаток
     @Test
     void shouldAllowZeroStock() {
 
@@ -178,8 +167,6 @@ class ShopServiceTest {
         assertEquals(0, emptyProduct.stock());
     }
 
-
-    // Пустое название товара
     @ParameterizedTest
     @ValueSource(strings = {"", " ", "   "})
     void shouldRejectBlankName(String name) {
@@ -197,7 +184,6 @@ class ShopServiceTest {
     }
 
 
-    // Несуществующий товар
     @Test
     void shouldRejectMissingProduct() {
 
@@ -210,7 +196,7 @@ class ShopServiceTest {
     }
 
 
-    // Создание розничного заказа
+
     @Test
     void shouldCreateRetailOrder() {
 
@@ -234,7 +220,7 @@ class ShopServiceTest {
     }
 
 
-    // Граничные значения розничного заказа
+
     @ParameterizedTest
     @ValueSource(ints = {1, 9})
     void shouldAcceptRetailBoundaries(int quantity) {
@@ -249,7 +235,7 @@ class ShopServiceTest {
     }
 
 
-    // Некорректное количество для розницы
+
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 10, 11})
     void shouldRejectInvalidRetailQuantity(int quantity) {
@@ -271,7 +257,7 @@ class ShopServiceTest {
     }
 
 
-    // Минимальное количество для опта
+
     @Test
     void shouldAcceptWholesaleBoundary() {
 
@@ -288,7 +274,7 @@ class ShopServiceTest {
     }
 
 
-    // Некорректное количество для опта
+
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 1, 9})
     void shouldRejectInvalidWholesaleQuantity(
@@ -308,7 +294,7 @@ class ShopServiceTest {
     }
 
 
-    // Оформление розничного заказа
+
     @Test
     void shouldCheckoutRetailOrder() {
 
@@ -339,7 +325,7 @@ class ShopServiceTest {
     }
 
 
-    // Оформление оптового заказа со скидкой
+
     @Test
     void shouldCheckoutWholesaleOrderWithDiscount() {
 
@@ -370,7 +356,7 @@ class ShopServiceTest {
     }
 
 
-    // Покупка всего остатка
+
     @Test
     void shouldAllowCheckoutOfAllStock() {
 
@@ -394,7 +380,7 @@ class ShopServiceTest {
     }
 
 
-    // Недостаточное количество товара
+
     @Test
     void shouldRejectCheckoutWithoutEnoughStock() {
 
@@ -428,7 +414,7 @@ class ShopServiceTest {
     }
 
 
-    // Повторное оформление заказа
+
     @Test
     void shouldRejectRepeatedCheckout() {
 
@@ -460,7 +446,7 @@ class ShopServiceTest {
     }
 
 
-    // Изменение нового заказа
+
     @Test
     void shouldUpdateNewOrder() {
 
@@ -497,7 +483,7 @@ class ShopServiceTest {
     }
 
 
-    // Запрет изменения оформленного заказа
+
     @Test
     void shouldRejectUpdateOfCompletedOrder() {
 
@@ -528,7 +514,7 @@ class ShopServiceTest {
     }
 
 
-    // Удаление нового заказа
+
     @Test
     void shouldDeleteNewOrder() {
 
@@ -554,7 +540,7 @@ class ShopServiceTest {
     }
 
 
-    // Запрет удаления оформленного заказа
+
     @Test
     void shouldRejectDeletionOfCompletedOrder() {
 
@@ -580,7 +566,7 @@ class ShopServiceTest {
     }
 
 
-    // Запрет удаления товара, связанного с заказом
+
     @Test
     void shouldRejectDeletionOfProductWithOrders() {
 
@@ -604,7 +590,7 @@ class ShopServiceTest {
     }
 
 
-    // Заказ несуществующего товара
+
     @Test
     void shouldRejectOrderForMissingProduct() {
 
@@ -625,7 +611,7 @@ class ShopServiceTest {
     }
 
 
-    // Отсутствующий тип заказа
+
     @Test
     void shouldRejectNullOrderType() {
 
@@ -642,7 +628,7 @@ class ShopServiceTest {
     }
 
 
-    // Оформление несуществующего заказа
+
     @Test
     void shouldRejectMissingOrderCheckout() {
 
@@ -655,7 +641,7 @@ class ShopServiceTest {
     }
 
 
-    // Фильтрация товаров
+
     @Test
     void shouldFilterProducts() {
 
@@ -686,7 +672,6 @@ class ShopServiceTest {
     }
 
 
-    // Фильтрация заказов
     @Test
     void shouldFilterOrders() {
 
@@ -705,21 +690,21 @@ class ShopServiceTest {
         service.checkout(retail.getId());
 
         assertEquals(
-                retail,
+                retail.getId(),
                 service.orders(
                         OrderType.RETAIL,
                         null,
                         null
-                ).getFirst()
+                ).getFirst().getId()
         );
 
         assertEquals(
-                wholesale,
+                wholesale.getId(),
                 service.orders(
                         OrderType.WHOLESALE,
                         OrderStatus.NEW,
                         product.id()
-                ).getFirst()
+                ).getFirst().getId()
         );
 
         assertEquals(
@@ -744,4 +729,70 @@ class ShopServiceTest {
                 service.orders(null, null, 999).isEmpty()
         );
     }
+
+    @Test
+    void shouldReturnIndependentOrderCopy() {
+
+        Order order = service.createOrder(
+                product.id(),
+                2,
+                OrderType.RETAIL
+        );
+
+        order.checkout(product.price());
+
+        Order storedOrder = service.order(order.getId());
+
+        assertEquals(
+                OrderStatus.NEW,
+                storedOrder.getStatus()
+        );
+
+        assertNull(storedOrder.getTotal());
+
+        assertEquals(
+                20,
+                service.product(product.id()).stock()
+        );
+    }
+
+    @Test
+    void shouldRejectCheckoutWithZeroPrice() {
+
+        Product emptyProduct = service.createProduct(
+                "Empty product",
+                BigDecimal.TEN,
+                0
+        );
+
+        Order order = service.createOrder(
+                emptyProduct.id(),
+                1,
+                OrderType.RETAIL
+        );
+
+        ShopException exception = assertThrows(
+                ShopException.class,
+                () -> service.order(order.getId())
+                        .checkout(BigDecimal.ZERO)
+        );
+
+        assertEquals(INVALID, exception.kind());
+
+        assertEquals(
+                OrderStatus.NEW,
+                service.order(order.getId()).getStatus()
+        );
+
+        assertNull(
+                service.order(order.getId()).getTotal()
+        );
+
+        assertEquals(
+                0,
+                service.product(emptyProduct.id()).stock()
+        );
+    }
+
+
 }

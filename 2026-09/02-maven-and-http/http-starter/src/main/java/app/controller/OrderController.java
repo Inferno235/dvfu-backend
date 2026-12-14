@@ -13,11 +13,15 @@ import jakarta.validation.constraints.Positive;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.MediaType;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/orders")
+@RequestMapping(
+        value = "/orders",
+        produces = MediaType.APPLICATION_JSON_VALUE
+)
 public class OrderController {
 
     private final ShopService service;
@@ -39,13 +43,10 @@ public class OrderController {
             @Positive Integer productId
     ) {
 
-        synchronized (service) {
-
-            return service.orders(type, status, productId)
-                    .stream()
-                    .map(OrderResponse::from)
-                    .toList();
-        }
+        return service.orders(type, status, productId)
+                .stream()
+                .map(OrderResponse::from)
+                .toList();
     }
 
 
@@ -54,12 +55,9 @@ public class OrderController {
             @PathVariable @Positive int id
     ) {
 
-        synchronized (service) {
-
-            return OrderResponse.from(
-                    service.order(id)
-            );
-        }
+        return OrderResponse.from(
+                service.order(id)
+        );
     }
 
 
@@ -69,16 +67,13 @@ public class OrderController {
             @Valid @RequestBody OrderRequest request
     ) {
 
-        synchronized (service) {
-
-            return OrderResponse.from(
-                    service.createOrder(
-                            request.productId(),
-                            request.quantity(),
-                            request.type()
-                    )
-            );
-        }
+        return OrderResponse.from(
+                service.createOrder(
+                        request.productId(),
+                        request.quantity(),
+                        request.type()
+                )
+        );
     }
 
 
@@ -88,17 +83,14 @@ public class OrderController {
             @Valid @RequestBody OrderRequest request
     ) {
 
-        synchronized (service) {
-
-            return OrderResponse.from(
-                    service.updateOrder(
-                            id,
-                            request.productId(),
-                            request.quantity(),
-                            request.type()
-                    )
-            );
-        }
+        return OrderResponse.from(
+                service.updateOrder(
+                        id,
+                        request.productId(),
+                        request.quantity(),
+                        request.type()
+                )
+        );
     }
 
 
@@ -117,11 +109,8 @@ public class OrderController {
             @PathVariable @Positive int id
     ) {
 
-        synchronized (service) {
-
-            return OrderResponse.from(
-                    service.checkout(id)
-            );
-        }
+        return OrderResponse.from(
+                service.checkout(id)
+        );
     }
 }

@@ -9,11 +9,15 @@ import jakarta.validation.constraints.Positive;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.MediaType;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/products")
+@RequestMapping(
+        value = "/products",
+        produces = MediaType.APPLICATION_JSON_VALUE
+)
 public class ProductController {
 
     private final ShopService service;
