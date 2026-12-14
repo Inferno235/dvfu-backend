@@ -54,6 +54,13 @@ public abstract class Order {
             );
         }
 
+        if (price == null || price.signum() <= 0) {
+            throw new ShopException(
+                    INVALID,
+                    "Price must be positive"
+            );
+        }
+
         validateQuantity();
 
         total = price
@@ -62,5 +69,21 @@ public abstract class Order {
                 .setScale(2, RoundingMode.HALF_UP);
 
         status = OrderStatus.COMPLETED;
+    }
+
+    public Order copy() {
+
+        Order copy = switch (getType()) {
+            case RETAIL ->
+                    new RetailOrder(id, productId, quantity);
+
+            case WHOLESALE ->
+                    new WholesaleOrder(id, productId, quantity);
+        };
+
+        copy.status = this.status;
+        copy.total = this.total;
+
+        return copy;
     }
 }
