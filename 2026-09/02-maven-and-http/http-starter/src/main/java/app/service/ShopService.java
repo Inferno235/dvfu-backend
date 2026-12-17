@@ -4,6 +4,7 @@ import app.entity.ProductEntity;
 import app.entity.OrderEntity;
 
 import app.model.*;
+import app.model.OrderDetails;
 
 import app.repository.ProductJpaRepository;
 import app.repository.OrderJpaRepository;
@@ -93,6 +94,34 @@ public class ShopService {
                 .filter(o -> productId == null ||
                         o.getProduct().getId().equals(productId))
                 .map(this::toOrder)
+                .toList();
+    }
+
+    public OrderDetails orderDetails(int id) {
+        OrderEntity entity = orderRepository
+                .findByIdWithProduct(id)
+                .orElseThrow(() -> new ShopException(
+                        MISSING,
+                        "Order not found"
+                ));
+
+        return toOrderDetails(entity);
+    }
+
+    public List<OrderDetails> ordersWithProducts(
+            OrderType type,
+            OrderStatus status,
+            Integer productId
+    ) {
+        return orderRepository.findAllWithProducts()
+                .stream()
+                .filter(o -> type == null ||
+                        o.getType() == type)
+                .filter(o -> status == null ||
+                        o.getStatus() == status)
+                .filter(o -> productId == null ||
+                        o.getProduct().getId().equals(productId))
+                .map(this::toOrderDetails)
                 .toList();
     }
 
@@ -342,6 +371,13 @@ public class ShopService {
                 entity.getStatus(),
                 entity.getTotal(),
                 entity.getCompletedAt()
+        );
+    }
+
+    private OrderDetails toOrderDetails(OrderEntity entity) {
+        return new OrderDetails(
+                toOrder(entity),
+                toProduct(entity.getProduct())
         );
     }
 }

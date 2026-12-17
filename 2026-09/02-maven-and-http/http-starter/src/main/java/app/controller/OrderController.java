@@ -2,6 +2,7 @@ package app.controller;
 
 import app.dto.OrderRequest;
 import app.dto.OrderResponse;
+import app.dto.OrderDetailsResponse;
 
 import app.model.OrderType;
 import app.model.OrderStatus;
@@ -32,31 +33,25 @@ public class OrderController {
 
 
     @GetMapping
-    public List<OrderResponse> getAll(
-            @RequestParam(required = false)
-            OrderType type,
-
-            @RequestParam(required = false)
-            OrderStatus status,
-
-            @RequestParam(required = false)
-            @Positive Integer productId
+    public List<OrderDetailsResponse> orders(
+            @RequestParam(required = false) OrderType type,
+            @RequestParam(required = false) OrderStatus status,
+            @RequestParam(required = false) @Positive Integer productId
     ) {
-
-        return service.orders(type, status, productId)
+        return service
+                .ordersWithProducts(type, status, productId)
                 .stream()
-                .map(OrderResponse::from)
+                .map(OrderDetailsResponse::from)
                 .toList();
     }
 
 
     @GetMapping("/{id}")
-    public OrderResponse getById(
+    public OrderDetailsResponse order(
             @PathVariable @Positive int id
     ) {
-
-        return OrderResponse.from(
-                service.order(id)
+        return OrderDetailsResponse.from(
+                service.orderDetails(id)
         );
     }
 

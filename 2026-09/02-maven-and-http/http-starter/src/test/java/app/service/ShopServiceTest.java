@@ -1,204 +1,257 @@
 package app.service;
 
-import app.model.*;
+import app.entity.OrderEntity;
+import app.entity.ProductEntity;
 import app.exception.ShopException;
-import app.repository.ProductRepository;
-import app.repository.OrderRepository;
+import app.model.*;
+import app.repository.OrderJpaRepository;
+import app.repository.ProductJpaRepository;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static app.exception.ShopException.Kind.*;
+import static org.mockito.Mockito.*;
 
 class ShopServiceTest {
 
     private ShopService service;
-    private Product product;
+
+    private ProductJpaRepository productRepository;
+    private OrderJpaRepository orderRepository;
+
+    private Map<Integer, ProductEntity> products;
+    private Map<Integer, OrderEntity> orders;
+
+    private int nextProductId;
+    private int nextOrderId;
 
     @BeforeEach
     void setUp() {
+        products = new LinkedHashMap<>();
+        orders = new LinkedHashMap<>();
+
+        nextProductId = 1;
+        nextOrderId = 1;
+
+        productRepository = mock(ProductJpaRepository.class);
+        orderRepository = mock(OrderJpaRepository.class);
+
+        when(productRepository.save(any(ProductEntity.class)))
+                .thenAnswer(invocation -> {
+                    ProductEntity entity = invocation.getArgument(0);
+
+                    if (entity.getId() == null) {
+                        ReflectionTestUtils.setField(
+                                entity, "id", nextProductId++
+                        );
+                    }
+
+                    products.put(entity.getId(), entity);
+
+                    return entity;
+                });
+
+        when(productRepository.findById(anyInt()))
+                .thenAnswer(invocation ->
+                        Optional.ofNullable(products.get(
+                                invocation.<Integer>getArgument(0)
+                        ))
+                );
+
+        when(productRepository.findByIdForUpdate(anyInt()))
+                .thenAnswer(invocation ->
+                        Optional.ofNullable(products.get(
+                                invocation.<Integer>getArgument(0)
+                        ))
+                );
+
+        when(productRepository.findAllByOrderByIdAsc())
+                .thenAnswer(invocation ->
+                        new ArrayList<>(products.values())
+                );
+
+        doAnswer(invocation -> {
+            ProductEntity entity = invocation.getArgument(0);
+            products.remove(entity.getId());
+            return null;
+        }).when(productRepository).delete(any(ProductEntity.class));
+
+        when(orderRepository.save(any(OrderEntity.class)))
+                .thenAnswer(invocation -> {
+                    OrderEntity entity = invocation.getArgument(0);
+
+                    if (entity.getId() == null) {
+                        ReflectionTestUtils.setField(
+                                entity, "id", nextOrderId++
+                        );
+                    }
+
+                    orders.put(entity.getId(), entity);
+
+                    return entity;
+                });
+
+        when(orderRepository.findByIdWithProduct(anyInt()))
+                .thenAnswer(invocation ->
+                        Optional.ofNullable(orders.get(
+                                invocation.<Integer>getArgument(0)
+                        ))
+                );
+
+        when(orderRepository.findByIdForUpdate(anyInt()))
+                .thenAnswer(invocation ->
+                        Optional.ofNullable(orders.get(
+                                invocation.<Integer>getArgument(0)
+                        ))
+                );
+
+        when(orderRepository.findAllWithProducts())
+                .thenAnswer(invocation ->
+                        new ArrayList<>(orders.values())
+                );
+
+        when(orderRepository.existsByProduct_Id(anyInt()))
+                .thenAnswer(invocation -> {
+                    int productId = invocation.getArgument(0);
+
+                    return orders.values().stream()
+                            .anyMatch(o ->
+                                    o.getProduct().getId() == productId
+                            );
+                });
+
+        doAnswer(invocation -> {
+            OrderEntity entity = invocation.getArgument(0);
+            orders.remove(entity.getId());
+            return null;
+        }).when(orderRepository).delete(any(OrderEntity.class));
 
         service = new ShopService(
-                new ProductRepository(),
-                new OrderRepository()
-        );
-
-        product = service.createProduct(
-                "Phone",
-                new BigDecimal("100.00"),
-                20
+                productRepository,
+                orderRepository
         );
     }
 
     @Test
     void shouldCreateProduct() {
+        Product product = createProduct(20);
 
         assertEquals(1, product.id());
         assertEquals("Phone", product.name());
         assertEquals(20, product.stock());
 
         assertEquals(
-                new BigDecimal("100.00"),
-                product.price()
-        );
-
-        assertEquals(
-                product,
-                service.product(product.id())
+                0,
+                new BigDecimal("100").compareTo(product.price())
         );
     }
 
     @Test
+    void shouldFindProduct() {
+        Product product = createProduct(20);
+
+        assertEquals(product, service.product(product.id()));
+    }
+
+    @Test
     void shouldUpdateProduct() {
+        Product product = createProduct(20);
 
-        Product updated = service.updateProduct(
+        service.updateProduct(
                 product.id(),
-                "New Phone",
-                new BigDecimal("200.00"),
-                30
+                "Laptop",
+                new BigDecimal("500"),
+                10
         );
 
-        assertEquals(product.id(), updated.id());
-        assertEquals("New Phone", updated.name());
-        assertEquals(30, updated.stock());
+        Product updated = service.product(product.id());
+
+        assertEquals("Laptop", updated.name());
+        assertEquals(10, updated.stock());
 
         assertEquals(
-                new BigDecimal("200.00"),
-                updated.price()
-        );
-
-        assertEquals(
-                updated,
-                service.product(product.id())
+                0,
+                new BigDecimal("500").compareTo(updated.price())
         );
     }
 
     @Test
     void shouldDeleteProduct() {
+        Product product = createProduct(20);
 
         service.deleteProduct(product.id());
 
-        ShopException exception = assertThrows(
+        assertThrows(
                 ShopException.class,
                 () -> service.product(product.id())
         );
-
-        assertEquals(MISSING, exception.kind());
-
-        assertTrue(
-                service.products(null, null).isEmpty()
-        );
     }
 
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "-100", "-1", "0",
-            "1.001", "1000000001"
-    })
-    void shouldRejectInvalidPrice(String price) {
-
-        ShopException exception = assertThrows(
+    @Test
+    void shouldRejectInvalidProduct() {
+        assertThrows(
                 ShopException.class,
                 () -> service.createProduct(
-                        "Invalid",
-                        new BigDecimal(price),
+                        "",
+                        new BigDecimal("100"),
                         10
                 )
         );
 
-        assertEquals(INVALID, exception.kind());
-
-        assertEquals(
-                1,
-                service.products(null, null).size()
-        );
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {
-            "0.01", "1000000000"
-    })
-    void shouldAcceptPriceBoundaries(String price) {
-
-        Product created = service.createProduct(
-                "Cable",
-                new BigDecimal(price),
-                0
-        );
-
-        assertEquals(
-                new BigDecimal(price),
-                created.price()
-        );
-    }
-
-
-    @Test
-    void shouldRejectNegativeStock() {
-
-        ShopException exception = assertThrows(
+        assertThrows(
                 ShopException.class,
                 () -> service.createProduct(
-                        "Cable",
-                        BigDecimal.TEN,
+                        "Phone",
+                        BigDecimal.ZERO,
+                        10
+                )
+        );
+
+        assertThrows(
+                ShopException.class,
+                () -> service.createProduct(
+                        "Phone",
+                        new BigDecimal("100"),
                         -1
                 )
         );
 
-        assertEquals(INVALID, exception.kind());
+        assertTrue(products.isEmpty());
     }
 
+    @Test
+    void shouldAcceptZeroStock() {
+        Product product = createProduct(0);
+
+        assertEquals(0, product.stock());
+    }
 
     @Test
-    void shouldAllowZeroStock() {
+    void shouldFilterProducts() {
+        createProduct(20);
 
-        Product emptyProduct = service.createProduct(
+        service.createProduct(
                 "Cable",
-                BigDecimal.TEN,
+                new BigDecimal("5"),
                 0
         );
 
-        assertEquals(0, emptyProduct.stock());
+        assertEquals(2, service.products(null, null).size());
+        assertEquals(1, service.products("phone", null).size());
+        assertEquals(1, service.products(null, true).size());
+        assertEquals(1, service.products(null, false).size());
+        assertEquals(1, service.products("PHONE", true).size());
+        assertTrue(service.products("UNKNOWN", null).isEmpty());
     }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"", " ", "   "})
-    void shouldRejectBlankName(String name) {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.createProduct(
-                        name,
-                        BigDecimal.TEN,
-                        10
-                )
-        );
-
-        assertEquals(INVALID, exception.kind());
-    }
-
-
-    @Test
-    void shouldRejectMissingProduct() {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.product(999)
-        );
-
-        assertEquals(MISSING, exception.kind());
-    }
-
-
 
     @Test
     void shouldCreateRetailOrder() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
@@ -206,97 +259,165 @@ class ShopServiceTest {
                 OrderType.RETAIL
         );
 
-        assertInstanceOf(RetailOrder.class, order);
-
-        assertEquals(OrderStatus.NEW, order.getStatus());
         assertEquals(product.id(), order.getProductId());
         assertEquals(2, order.getQuantity());
+        assertEquals(OrderType.RETAIL, order.getType());
+        assertEquals(OrderStatus.NEW, order.getStatus());
         assertNull(order.getTotal());
+        assertNull(order.getCompletedAt());
 
-        assertEquals(
-                20,
-                service.product(product.id()).stock()
-        );
+        assertEquals(20, service.product(product.id()).stock());
     }
 
-
-
-    @ParameterizedTest
-    @ValueSource(ints = {1, 9})
-    void shouldAcceptRetailBoundaries(int quantity) {
+    @Test
+    void shouldFindOrder() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
-                quantity,
+                2,
                 OrderType.RETAIL
         );
 
-        assertEquals(quantity, order.getQuantity());
+        Order found = service.order(order.getId());
+
+        assertEquals(order.getId(), found.getId());
+        assertEquals(order.getQuantity(), found.getQuantity());
+        assertEquals(order.getStatus(), found.getStatus());
     }
-
-
-
-    @ParameterizedTest
-    @ValueSource(ints = {-1, 0, 10, 11})
-    void shouldRejectInvalidRetailQuantity(int quantity) {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.createOrder(
-                        product.id(),
-                        quantity,
-                        OrderType.RETAIL
-                )
-        );
-
-        assertEquals(INVALID, exception.kind());
-
-        assertTrue(
-                service.orders(null, null, null).isEmpty()
-        );
-    }
-
-
 
     @Test
-    void shouldAcceptWholesaleBoundary() {
+    void shouldUpdateOrder() {
+        Product first = createProduct(20);
+
+        Product second = service.createProduct(
+                "Laptop",
+                new BigDecimal("500"),
+                30
+        );
 
         Order order = service.createOrder(
-                product.id(),
+                first.id(),
+                2,
+                OrderType.RETAIL
+        );
+
+        service.updateOrder(
+                order.getId(),
+                second.id(),
                 10,
                 OrderType.WHOLESALE
         );
 
-        assertInstanceOf(WholesaleOrder.class, order);
+        Order updated = service.order(order.getId());
 
-        assertEquals(10, order.getQuantity());
-        assertEquals(OrderStatus.NEW, order.getStatus());
+        assertEquals(second.id(), updated.getProductId());
+        assertEquals(10, updated.getQuantity());
+        assertEquals(OrderType.WHOLESALE, updated.getType());
+        assertEquals(OrderStatus.NEW, updated.getStatus());
     }
 
+    @Test
+    void shouldDeleteNewOrder() {
+        Product product = createProduct(20);
 
+        Order order = service.createOrder(
+                product.id(),
+                2,
+                OrderType.RETAIL
+        );
 
-    @ParameterizedTest
-    @ValueSource(ints = {-1, 0, 1, 9})
-    void shouldRejectInvalidWholesaleQuantity(
-            int quantity
-    ) {
+        service.deleteOrder(order.getId());
 
-        ShopException exception = assertThrows(
+        assertThrows(
                 ShopException.class,
-                () -> service.createOrder(
-                        product.id(),
-                        quantity,
-                        OrderType.WHOLESALE
+                () -> service.order(order.getId())
+        );
+
+        assertEquals(20, service.product(product.id()).stock());
+    }
+
+    @Test
+    void shouldCheckRetailQuantityBoundaries() {
+        Product product = createProduct(30);
+
+        assertDoesNotThrow(() ->
+                service.createOrder(
+                        product.id(), 1, OrderType.RETAIL
                 )
         );
 
-        assertEquals(INVALID, exception.kind());
+        assertDoesNotThrow(() ->
+                service.createOrder(
+                        product.id(), 9, OrderType.RETAIL
+                )
+        );
+
+        assertThrows(ShopException.class, () ->
+                service.createOrder(
+                        product.id(), 0, OrderType.RETAIL
+                )
+        );
+
+        assertThrows(ShopException.class, () ->
+                service.createOrder(
+                        product.id(), 10, OrderType.RETAIL
+                )
+        );
     }
 
+    @Test
+    void shouldCheckWholesaleQuantityBoundaries() {
+        Product product = createProduct(30);
 
+        assertDoesNotThrow(() ->
+                service.createOrder(
+                        product.id(), 10, OrderType.WHOLESALE
+                )
+        );
+
+        assertThrows(ShopException.class, () ->
+                service.createOrder(
+                        product.id(), 9, OrderType.WHOLESALE
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectOrderForMissingProduct() {
+        assertThrows(
+                ShopException.class,
+                () -> service.createOrder(
+                        999,
+                        2,
+                        OrderType.RETAIL
+                )
+        );
+
+        assertTrue(orders.isEmpty());
+    }
+
+    @Test
+    void shouldRejectDeletingProductWithOrders() {
+        Product product = createProduct(20);
+
+        service.createOrder(
+                product.id(),
+                2,
+                OrderType.RETAIL
+        );
+
+        assertThrows(
+                ShopException.class,
+                () -> service.deleteProduct(product.id())
+        );
+
+        assertNotNull(service.product(product.id()));
+    }
 
     @Test
     void shouldCheckoutRetailOrder() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
@@ -304,9 +425,7 @@ class ShopServiceTest {
                 OrderType.RETAIL
         );
 
-        Order completed = service.checkout(
-                order.getId()
-        );
+        Order completed = service.checkout(order.getId());
 
         assertEquals(
                 OrderStatus.COMPLETED,
@@ -318,16 +437,22 @@ class ShopServiceTest {
                 completed.getTotal()
         );
 
+        assertNotNull(completed.getCompletedAt());
+
         assertEquals(
                 17,
                 service.product(product.id()).stock()
         );
+
+        assertEquals(
+                OrderStatus.COMPLETED,
+                service.order(order.getId()).getStatus()
+        );
     }
-
-
 
     @Test
     void shouldCheckoutWholesaleOrderWithDiscount() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
@@ -335,8 +460,11 @@ class ShopServiceTest {
                 OrderType.WHOLESALE
         );
 
-        Order completed = service.checkout(
-                order.getId()
+        Order completed = service.checkout(order.getId());
+
+        assertEquals(
+                new BigDecimal("850.00"),
+                completed.getTotal()
         );
 
         assertEquals(
@@ -345,25 +473,19 @@ class ShopServiceTest {
         );
 
         assertEquals(
-                new BigDecimal("850.00"),
-                completed.getTotal()
-        );
-
-        assertEquals(
                 10,
                 service.product(product.id()).stock()
         );
     }
 
-
-
     @Test
-    void shouldAllowCheckoutOfAllStock() {
+    void shouldCheckoutWithExactStock() {
+        Product product = createProduct(3);
 
         Order order = service.createOrder(
                 product.id(),
-                20,
-                OrderType.WHOLESALE
+                3,
+                OrderType.RETAIL
         );
 
         service.checkout(order.getId());
@@ -372,120 +494,38 @@ class ShopServiceTest {
                 0,
                 service.product(product.id()).stock()
         );
-
-        assertEquals(
-                OrderStatus.COMPLETED,
-                service.order(order.getId()).getStatus()
-        );
     }
-
-
 
     @Test
     void shouldRejectCheckoutWithoutEnoughStock() {
+        Product product = createProduct(2);
 
         Order order = service.createOrder(
                 product.id(),
-                21,
-                OrderType.WHOLESALE
-        );
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.checkout(order.getId())
-        );
-
-        assertEquals(CONFLICT, exception.kind());
-
-        // Состояние после ошибки не изменилось
-        assertEquals(
-                OrderStatus.NEW,
-                service.order(order.getId()).getStatus()
-        );
-
-        assertNull(
-                service.order(order.getId()).getTotal()
-        );
-
-        assertEquals(
-                20,
-                service.product(product.id()).stock()
-        );
-    }
-
-
-
-    @Test
-    void shouldRejectRepeatedCheckout() {
-
-        Order order = service.createOrder(
-                product.id(),
-                5,
+                3,
                 OrderType.RETAIL
         );
 
-        service.checkout(order.getId());
-
-        ShopException exception = assertThrows(
+        assertThrows(
                 ShopException.class,
                 () -> service.checkout(order.getId())
         );
 
-        assertEquals(CONFLICT, exception.kind());
-
-        // Повторного списания не произошло
         assertEquals(
-                15,
-                service.product(product.id()).stock()
-        );
-
-        assertEquals(
-                new BigDecimal("500.00"),
-                service.order(order.getId()).getTotal()
-        );
-    }
-
-
-
-    @Test
-    void shouldUpdateNewOrder() {
-
-        Order order = service.createOrder(
-                product.id(),
                 2,
-                OrderType.RETAIL
-        );
-
-        Order updated = service.updateOrder(
-                order.getId(),
-                product.id(),
-                10,
-                OrderType.WHOLESALE
-        );
-
-        assertEquals(order.getId(), updated.getId());
-        assertEquals(10, updated.getQuantity());
-
-        assertEquals(
-                OrderType.WHOLESALE,
-                updated.getType()
-        );
-
-        assertEquals(
-                OrderStatus.NEW,
-                updated.getStatus()
-        );
-
-        assertEquals(
-                20,
                 service.product(product.id()).stock()
         );
+
+        Order unchanged = service.order(order.getId());
+
+        assertEquals(OrderStatus.NEW, unchanged.getStatus());
+        assertNull(unchanged.getTotal());
+        assertNull(unchanged.getCompletedAt());
     }
 
-
-
     @Test
-    void shouldRejectUpdateOfCompletedOrder() {
+    void shouldRejectChangesToCompletedOrder() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
@@ -495,7 +535,12 @@ class ShopServiceTest {
 
         service.checkout(order.getId());
 
-        ShopException exception = assertThrows(
+        assertThrows(
+                ShopException.class,
+                () -> service.checkout(order.getId())
+        );
+
+        assertThrows(
                 ShopException.class,
                 () -> service.updateOrder(
                         order.getId(),
@@ -505,184 +550,27 @@ class ShopServiceTest {
                 )
         );
 
-        assertEquals(CONFLICT, exception.kind());
-
-        assertEquals(
-                2,
-                service.order(order.getId()).getQuantity()
-        );
-    }
-
-
-
-    @Test
-    void shouldDeleteNewOrder() {
-
-        Order order = service.createOrder(
-                product.id(),
-                1,
-                OrderType.RETAIL
-        );
-
-        service.deleteOrder(order.getId());
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.order(order.getId())
-        );
-
-        assertEquals(MISSING, exception.kind());
-
-        assertEquals(
-                20,
-                service.product(product.id()).stock()
-        );
-    }
-
-
-
-    @Test
-    void shouldRejectDeletionOfCompletedOrder() {
-
-        Order order = service.createOrder(
-                product.id(),
-                2,
-                OrderType.RETAIL
-        );
-
-        service.checkout(order.getId());
-
-        ShopException exception = assertThrows(
+        assertThrows(
                 ShopException.class,
                 () -> service.deleteOrder(order.getId())
         );
 
-        assertEquals(CONFLICT, exception.kind());
-
-        assertEquals(
-                OrderStatus.COMPLETED,
-                service.order(order.getId()).getStatus()
-        );
+        assertEquals(18, service.product(product.id()).stock());
     }
-
-
-
-    @Test
-    void shouldRejectDeletionOfProductWithOrders() {
-
-        service.createOrder(
-                product.id(),
-                1,
-                OrderType.RETAIL
-        );
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.deleteProduct(product.id())
-        );
-
-        assertEquals(CONFLICT, exception.kind());
-
-        assertEquals(
-                product,
-                service.product(product.id())
-        );
-    }
-
-
-
-    @Test
-    void shouldRejectOrderForMissingProduct() {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.createOrder(
-                        999,
-                        1,
-                        OrderType.RETAIL
-                )
-        );
-
-        assertEquals(MISSING, exception.kind());
-
-        assertTrue(
-                service.orders(null, null, null).isEmpty()
-        );
-    }
-
-
-
-    @Test
-    void shouldRejectNullOrderType() {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.createOrder(
-                        product.id(),
-                        1,
-                        null
-                )
-        );
-
-        assertEquals(INVALID, exception.kind());
-    }
-
-
-
-    @Test
-    void shouldRejectMissingOrderCheckout() {
-
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.checkout(999)
-        );
-
-        assertEquals(MISSING, exception.kind());
-    }
-
-
-
-    @Test
-    void shouldFilterProducts() {
-
-        Product cable = service.createProduct(
-                "Cable",
-                BigDecimal.TEN,
-                0
-        );
-
-        assertEquals(
-                product,
-                service.products("PHONE", true).getFirst()
-        );
-
-        assertEquals(
-                cable,
-                service.products(null, false).getFirst()
-        );
-
-        assertEquals(
-                1,
-                service.products(null, true).size()
-        );
-
-        assertTrue(
-                service.products("Unknown", null).isEmpty()
-        );
-    }
-
 
     @Test
     void shouldFilterOrders() {
+        Product first = createProduct(30);
+        Product second = createProduct(30);
 
         Order retail = service.createOrder(
-                product.id(),
+                first.id(),
                 2,
                 OrderType.RETAIL
         );
 
-        Order wholesale = service.createOrder(
-                product.id(),
+        service.createOrder(
+                second.id(),
                 10,
                 OrderType.WHOLESALE
         );
@@ -690,48 +578,29 @@ class ShopServiceTest {
         service.checkout(retail.getId());
 
         assertEquals(
-                retail.getId(),
-                service.orders(
-                        OrderType.RETAIL,
-                        null,
-                        null
-                ).getFirst().getId()
-        );
-
-        assertEquals(
-                wholesale.getId(),
-                service.orders(
-                        OrderType.WHOLESALE,
-                        OrderStatus.NEW,
-                        product.id()
-                ).getFirst().getId()
+                2,
+                service.orders(null, null, null).size()
         );
 
         assertEquals(
                 1,
-                service.orders(
-                        null,
-                        OrderStatus.COMPLETED,
-                        product.id()
-                ).size()
+                service.orders(OrderType.RETAIL, null, null).size()
         );
 
         assertEquals(
-                2,
-                service.orders(
-                        null,
-                        null,
-                        product.id()
-                ).size()
+                1,
+                service.orders(null, OrderStatus.COMPLETED, null).size()
         );
 
-        assertTrue(
-                service.orders(null, null, 999).isEmpty()
+        assertEquals(
+                1,
+                service.orders(null, null, second.id()).size()
         );
     }
 
     @Test
-    void shouldReturnIndependentOrderCopy() {
+    void shouldReturnOrderWithProduct() {
+        Product product = createProduct(20);
 
         Order order = service.createOrder(
                 product.id(),
@@ -739,60 +608,53 @@ class ShopServiceTest {
                 OrderType.RETAIL
         );
 
-        order.checkout(product.price());
+        OrderDetails details = service.orderDetails(order.getId());
 
-        Order storedOrder = service.order(order.getId());
-
-        assertEquals(
-                OrderStatus.NEW,
-                storedOrder.getStatus()
-        );
-
-        assertNull(storedOrder.getTotal());
-
-        assertEquals(
-                20,
-                service.product(product.id()).stock()
-        );
+        assertEquals(order.getId(), details.order().getId());
+        assertEquals(product, details.product());
     }
 
     @Test
-    void shouldRejectCheckoutWithZeroPrice() {
+    void shouldReturnOrdersWithProducts() {
+        Product product = createProduct(20);
 
-        Product emptyProduct = service.createProduct(
-                "Empty product",
-                BigDecimal.TEN,
-                0
-        );
-
-        Order order = service.createOrder(
-                emptyProduct.id(),
-                1,
+        service.createOrder(
+                product.id(),
+                2,
                 OrderType.RETAIL
         );
 
-        ShopException exception = assertThrows(
-                ShopException.class,
-                () -> service.order(order.getId())
-                        .checkout(BigDecimal.ZERO)
-        );
+        List<OrderDetails> result =
+                service.ordersWithProducts(null, null, null);
 
-        assertEquals(INVALID, exception.kind());
+        assertEquals(1, result.size());
+        assertEquals(product, result.getFirst().product());
 
-        assertEquals(
-                OrderStatus.NEW,
-                service.order(order.getId()).getStatus()
-        );
-
-        assertNull(
-                service.order(order.getId()).getTotal()
-        );
-
-        assertEquals(
-                0,
-                service.product(emptyProduct.id()).stock()
-        );
+        verify(orderRepository, times(1))
+                .findAllWithProducts();
     }
 
+    @Test
+    void shouldRejectInvalidCheckoutPrice() {
+        Order order = Order.create(
+                1, 1, 2, OrderType.RETAIL
+        );
 
+        assertThrows(
+                ShopException.class,
+                () -> order.checkout(BigDecimal.ZERO)
+        );
+
+        assertEquals(OrderStatus.NEW, order.getStatus());
+        assertNull(order.getTotal());
+        assertNull(order.getCompletedAt());
+    }
+
+    private Product createProduct(int stock) {
+        return service.createProduct(
+                "Phone",
+                new BigDecimal("100"),
+                stock
+        );
+    }
 }

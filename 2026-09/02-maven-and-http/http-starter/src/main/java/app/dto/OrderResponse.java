@@ -5,6 +5,7 @@ import app.model.OrderStatus;
 import app.model.OrderType;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 public record OrderResponse(
         int id,
@@ -12,7 +13,8 @@ public record OrderResponse(
         int quantity,
         OrderType type,
         OrderStatus status,
-        BigDecimal total
+        BigDecimal total,
+        Instant completedAt
 ) {
 
     public static OrderResponse from(Order order) {
@@ -23,7 +25,8 @@ public record OrderResponse(
                 order.getQuantity(),
                 order.getType(),
                 order.getStatus(),
-                order.getTotal()
+                order.getTotal(),
+                order.getCompletedAt()
         );
     }
 }
