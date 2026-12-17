@@ -1,8 +1,10 @@
 package app.model;
 
+import app.exception.ShopException;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import app.exception.ShopException;
+import java.time.Instant;
 
 import static app.exception.ShopException.Kind.*;
 
@@ -13,13 +15,17 @@ public abstract class Order {
     private final int quantity;
 
     private OrderStatus status = OrderStatus.NEW;
+
     private BigDecimal total;
+    private Instant completedAt;
+
 
     protected Order(int id, int productId, int quantity) {
         this.id = id;
         this.productId = productId;
         this.quantity = quantity;
     }
+
 
     public int getId() {
         return id;
@@ -41,16 +47,78 @@ public abstract class Order {
         return total;
     }
 
+    public Instant getCompletedAt() {
+        return completedAt;
+    }
+
+
     public abstract OrderType getType();
 
     public abstract void validateQuantity();
 
     protected abstract BigDecimal multiplier();
 
+
+    public static Order create(
+            int id,
+            int productId,
+            int quantity,
+            OrderType type
+    ) {
+
+        if (type == null) {
+            throw new ShopException(
+                    INVALID,
+                    "Type required"
+            );
+        }
+
+        Order order = switch (type) {
+
+            case RETAIL ->
+                    new RetailOrder(id, productId, quantity);
+
+            case WHOLESALE ->
+                    new WholesaleOrder(id, productId, quantity);
+        };
+
+        order.validateQuantity();
+
+        return order;
+    }
+
+
+    public static Order restore(
+            int id,
+            int productId,
+            int quantity,
+            OrderType type,
+            OrderStatus status,
+            BigDecimal total,
+            Instant completedAt
+    ) {
+
+        Order order = create(
+                id,
+                productId,
+                quantity,
+                type
+        );
+
+        order.status = status;
+        order.total = total;
+        order.completedAt = completedAt;
+
+        return order;
+    }
+
+
     public void checkout(BigDecimal price) {
+
         if (status != OrderStatus.NEW) {
             throw new ShopException(
-                    CONFLICT, "Order already completed"
+                    CONFLICT,
+                    "Order already completed"
             );
         }
 
@@ -68,22 +136,22 @@ public abstract class Order {
                 .multiply(multiplier())
                 .setScale(2, RoundingMode.HALF_UP);
 
+        completedAt = Instant.now();
+
         status = OrderStatus.COMPLETED;
     }
 
+
     public Order copy() {
 
-        Order copy = switch (getType()) {
-            case RETAIL ->
-                    new RetailOrder(id, productId, quantity);
-
-            case WHOLESALE ->
-                    new WholesaleOrder(id, productId, quantity);
-        };
-
-        copy.status = this.status;
-        copy.total = this.total;
-
-        return copy;
+        return restore(
+                id,
+                productId,
+                quantity,
+                getType(),
+                status,
+                total,
+                completedAt
+        );
     }
 }
