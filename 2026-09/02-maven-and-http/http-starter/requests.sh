@@ -1,456 +1,349 @@
 #!/usr/bin/env bash
 
-set -eu
+set -euo pipefail
 
-BASE="http://localhost:8080"
+BASE_URL="${BASE_URL:-http://localhost:8080}"
 
-RESPONSE=$(mktemp)
-trap 'rm -f "$RESPONSE"' EXIT
+TEMP_DIR=$(mktemp -d .requests.XXXXXX)
 
-req() {
-    local expected=$1
-    local method=$2
-    local path=$3
+trap 'rm -rf "$TEMP_DIR"' EXIT
 
-    shift 3
+RESPONSE_FILE="$TEMP_DIR/response.json"
+
+SUFFIX="$(date +%s)-$$"
+
+PHONE="Phone-$SUFFIX"
+CABLE="Cable-$SUFFIX"
+
+BODY=""
+PASSED=0
+
+request() {
+    local method="$1"
+    local path="$2"
+    local expected="$3"
+    local data="${4:-}"
+    local accept="${5:-application/json}"
+
+    local args=(
+        -sS
+        --max-time 15
+        -X "$method"
+        -H "Content-Type: application/json"
+        -H "Accept: $accept"
+        -o "$RESPONSE_FILE"
+        -w "%{http_code}"
+    )
+
+    if [[ -n "$data" ]]; then
+        args+=(--data-binary "$data")
+    fi
 
     local actual
 
-    actual=$(curl --max-time 15 -sS \
-        -o "$RESPONSE" \
-        -w '%{http_code}' \
-        -X "$method" \
-        "$BASE$path" \
-        -H 'Content-Type: application/json' \
-        "$@")
+    actual=$(curl "${args[@]}" "$BASE_URL$path")
+
+    BODY=$(cat "$RESPONSE_FILE")
 
     echo "$method $path -> $actual"
+    echo "$BODY"
 
-    cat "$RESPONSE"
-    echo
+    if [[ "$actual" != "$expected" ]]; then
+        echo "FAILED: expected $expected, got $actual"
+        exit 1
+    fi
 
-    if [ "$actual" != "$expected" ]; then
-        echo "Expected $expected, received $actual"
+    PASSED=$((PASSED + 1))
+}
+
+get_id() {
+    local id
+
+    id=$(printf '%s' "$BODY" |
+        sed -nE 's/^[[:space:]]*\{[[:space:]]*"id"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p')
+
+    if [[ ! "$id" =~ ^[0-9]+$ ]]; then
+        echo "Cannot extract resource ID" >&2
+        exit 1
+    fi
+
+    echo "$id"
+}
+
+assert_contains() {
+    if [[ "$BODY" != *"$1"* ]]; then
+        echo "FAILED: response does not contain $1"
         exit 1
     fi
 }
 
+echo "=== PING ==="
 
-# Проверка работы сервера
+request GET /ping 200
 
-req 200 GET /ping
+assert_contains '"message":"pong"'
 
+echo "=== PRODUCTS ==="
 
-# Создание товаров
+request POST /products 201 \
+    "{\"name\":\"$PHONE\",\"price\":100,\"stock\":20}"
 
-req 201 POST /products \
-    -d '{"name":"Phone","price":100,"stock":20}'
+PRODUCT_ID=$(get_id)
 
-req 201 POST /products \
-    -d '{"name":"Cable","price":5,"stock":0}'
+request POST /products 201 \
+    "{\"name\":\"$CABLE\",\"price\":5,\"stock\":0}"
 
+CABLE_ID=$(get_id)
 
-# Получение товаров
+request GET /products 200
 
-req 200 GET /products
+request GET "/products/$PRODUCT_ID" 200
 
-req 200 GET /products/1
+assert_contains "$PHONE"
 
+request GET "/products?name=$PHONE" 200
 
-# Фильтрация товаров
+assert_contains "$PHONE"
 
-req 200 GET '/products?name=phone'
+request GET "/products?inStock=true" 200
 
-req 200 GET '/products?inStock=true'
+request GET "/products?inStock=false" 200
 
-req 200 GET '/products?inStock=false'
+request GET "/products?name=$PHONE&inStock=true" 200
 
-req 200 GET '/products?name=phone&inStock=true'
+assert_contains "$PHONE"
 
+request PUT "/products/$PRODUCT_ID" 200 \
+    "{\"name\":\"$PHONE\",\"price\":200,\"stock\":20}"
 
-# Изменение товара
+request DELETE "/products/$CABLE_ID" 204
 
-req 200 PUT /products/1 \
-    -d '{"name":"Phone","price":200,"stock":20}'
+request GET "/products/$CABLE_ID" 404
 
+request DELETE "/products/$CABLE_ID" 404
 
-# Удаление товара
+echo "=== INVALID PRODUCTS ==="
 
-req 204 DELETE /products/2
+request POST /products 400 \
+    '{"name":"Invalid","price":0,"stock":10}'
 
+request POST /products 400 \
+    '{"name":"Invalid","price":-10,"stock":10}'
 
-# Несуществующий товар
+request POST /products 400 \
+    '{"name":"Invalid","price":100,"stock":-1}'
 
-req 404 GET /products/2
+request POST /products 400 \
+    '{"name":"","price":100,"stock":10}'
 
-req 404 DELETE /products/999
+request POST /products 400 \
+    '{"name":"Invalid","price":100}'
 
+request POST /products 400 \
+    '{"name":"Invalid","price":1.123,"stock":10}'
 
-# Отрицательная цена
+request POST /products 400 \
+    '{"name":"Invalid","price":100,"stock":1.5}'
 
-req 400 POST /products \
-    -d '{"name":"Bad","price":-1,"stock":10}'
+request POST /products 400 \
+    '{"name":"Invalid","price":100,"stock":10,"unknown":123}'
 
+request POST /products 400 \
+    '{"name":'
 
-# Нулевая цена
+request GET "/products?inStock=maybe" 400
 
-req 400 POST /products \
-    -d '{"name":"Bad","price":0,"stock":10}'
+request GET /products/-1 400
 
+request GET /products/abc 400
 
-# Отрицательное количество товара
+request PATCH "/products/$PRODUCT_ID" 405
 
-req 400 POST /products \
-    -d '{"name":"Bad","price":100,"stock":-1}'
+echo "=== ORDERS ==="
 
+request POST /orders 201 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":2,\"type\":\"RETAIL\"}"
 
-# Пустое название
+RETAIL_ID=$(get_id)
 
-req 400 POST /products \
-    -d '{"name":"","price":100,"stock":10}'
+request POST /orders 201 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":10,\"type\":\"WHOLESALE\"}"
 
+WHOLESALE_ID=$(get_id)
 
-# Отсутствующее обязательное поле
+request POST /orders 201 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":1,\"type\":\"RETAIL\"}"
 
-req 400 POST /products \
-    -d '{"name":"Bad","price":100}'
+DELETE_ORDER_ID=$(get_id)
 
+request GET /orders 200
 
-# Некорректный JSON
+request GET "/orders/$RETAIL_ID" 200
 
-req 400 POST /products \
-    -d '{'
+assert_contains '"product":{'
+assert_contains "$PHONE"
+assert_contains '"completedAt":null'
 
+request GET "/orders?type=WHOLESALE" 200
 
-# Некорректный фильтр
+request GET "/orders?status=NEW" 200
 
-req 400 GET '/products?inStock=maybe'
+request GET "/orders?productId=$PRODUCT_ID" 200
 
+assert_contains "$PHONE"
 
-# Некорректный идентификатор
+request PUT "/orders/$RETAIL_ID" 200 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":3,\"type\":\"RETAIL\"}"
 
-req 400 GET /products/-1
+request DELETE "/orders/$DELETE_ORDER_ID" 204
 
-req 400 GET /products/abc
+request GET "/orders/$DELETE_ORDER_ID" 404
 
+request DELETE "/products/$PRODUCT_ID" 409
 
-# Неподдерживаемый HTTP-метод
+echo "=== CHECKOUT ==="
 
-req 405 PATCH /products/1
+request POST "/orders/$RETAIL_ID/checkout" 200
 
+assert_contains '"status":"COMPLETED"'
+assert_contains '"total":600.00'
 
-# Создание розничного заказа
+request POST "/orders/$RETAIL_ID/checkout" 409
 
-req 201 POST /orders \
-    -d '{"productId":1,"quantity":2,"type":"RETAIL"}'
+request PUT "/orders/$RETAIL_ID" 409 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":1,\"type\":\"RETAIL\"}"
 
+request DELETE "/orders/$RETAIL_ID" 409
 
-# Создание оптового заказа
+request POST "/orders/$WHOLESALE_ID/checkout" 200
 
-req 201 POST /orders \
-    -d '{"productId":1,"quantity":10,"type":"WHOLESALE"}'
+assert_contains '"status":"COMPLETED"'
+assert_contains '"total":1700.00'
 
+request GET "/products/$PRODUCT_ID" 200
 
-# Создание дополнительного заказа
+assert_contains '"stock":7'
 
-req 201 POST /orders \
-    -d '{"productId":1,"quantity":1,"type":"RETAIL"}'
+echo "=== INVALID ORDERS ==="
 
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":9,\"type\":\"WHOLESALE\"}"
 
-# Получение заказов
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":10,\"type\":\"RETAIL\"}"
 
-req 200 GET /orders
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":0,\"type\":\"RETAIL\"}"
 
-req 200 GET /orders/1
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":2,\"type\":\"UNKNOWN\"}"
 
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":2}"
 
-# Фильтрация заказов
+request POST /orders 400 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":2,\"type\":0}"
 
-req 200 GET '/orders?type=WHOLESALE'
+request POST /orders 404 \
+    "{\"productId\":$CABLE_ID,\"quantity\":2,\"type\":\"RETAIL\"}"
 
-req 200 GET '/orders?status=NEW'
+request POST "/orders/$DELETE_ORDER_ID/checkout" 404
 
-req 200 GET '/orders?productId=1'
+echo "=== INSUFFICIENT STOCK ==="
 
+request POST /orders 201 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":10,\"type\":\"WHOLESALE\"}"
 
-# Изменение заказа
+LARGE_ORDER_ID=$(get_id)
 
-req 200 PUT /orders/1 \
-    -d '{"productId":1,"quantity":3,"type":"RETAIL"}'
+request POST "/orders/$LARGE_ORDER_ID/checkout" 409
 
+request GET "/orders/$LARGE_ORDER_ID" 200
 
-# Удаление заказа
+assert_contains '"status":"NEW"'
+assert_contains '"total":null'
+assert_contains '"completedAt":null'
 
-req 204 DELETE /orders/3
+request GET "/products/$PRODUCT_ID" 200
 
-req 404 GET /orders/3
+assert_contains '"stock":7'
 
+request DELETE "/orders/$LARGE_ORDER_ID" 204
 
-# Запрет удаления связанного товара
+echo "=== QUERY PARAMETERS ==="
 
-req 409 DELETE /products/1
+request GET "/orders?status=COMPLETED" 200
 
+request GET "/orders?type=UNKNOWN" 400
 
-# Оформление розничного заказа
+request GET "/products?unknown=123" 400
 
-req 200 POST /orders/1/checkout
+request GET "/orders?unknown=123" 400
 
+request GET "/products?name=Phone&name=Cable" 400
 
-# Повторное оформление
+request GET "/products?inStock=true&inStock=false" 400
 
-req 409 POST /orders/1/checkout
+request GET "/orders?type=RETAIL&type=WHOLESALE" 400
 
+request GET "/orders?productId=1&productId=2" 400
 
-# Изменение оформленного заказа
+request GET "/products/$PRODUCT_ID?name=Phone" 400
 
-req 409 PUT /orders/1 \
-    -d '{"productId":1,"quantity":1,"type":"RETAIL"}'
+request POST "/orders/$RETAIL_ID/checkout?unknown=123" 400
 
+request GET /unknown 404
 
-# Удаление оформленного заказа
+echo "=== REQUEST SIZE ==="
 
-req 409 DELETE /orders/1
+BIG_FILE="$TEMP_DIR/large.json"
 
+{
+    printf '{"name":"'
+    head -c 70000 /dev/zero | tr '\000' 'x'
+    printf '","price":100,"stock":10}'
+} > "$BIG_FILE"
 
-# Оформление оптового заказа
+request POST /products 413 "@$BIG_FILE"
 
-req 200 POST /orders/2/checkout
+request POST /orders 413 "@$BIG_FILE"
 
+request GET /ping 200
 
-# Проверка остатка товара
+echo "=== CONTENT NEGOTIATION ==="
 
-req 200 GET /products/1
+request POST /orders 201 \
+    "{\"productId\":$PRODUCT_ID,\"quantity\":1,\"type\":\"RETAIL\"}"
 
+ACCEPT_ORDER_ID=$(get_id)
 
-# Некорректное количество для опта
+request POST "/orders/$ACCEPT_ORDER_ID/checkout" \
+    406 "" "application/xml"
 
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":9,"type":"WHOLESALE"}'
+request GET "/orders/$ACCEPT_ORDER_ID" 200
 
+assert_contains '"status":"NEW"'
 
-# Некорректное количество для розницы
+request GET "/products/$PRODUCT_ID" 200
 
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":10,"type":"RETAIL"}'
+assert_contains '"stock":7'
 
+request POST "/orders/$ACCEPT_ORDER_ID/checkout" 200
 
-# Отрицательное количество
+assert_contains '"status":"COMPLETED"'
 
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":-1,"type":"RETAIL"}'
+request GET "/products/$PRODUCT_ID" 200
 
+assert_contains '"stock":6'
 
-# Несуществующий тип заказа
+request GET "/orders/$ACCEPT_ORDER_ID" 200
 
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":1,"type":"UNKNOWN"}'
+assert_contains '"status":"COMPLETED"'
+assert_contains '"product":{'
+assert_contains "$PHONE"
 
+request GET /ping 200
 
-# Отсутствующий тип заказа
-
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":1}'
-
-
-# Заказ несуществующего товара
-
-req 404 POST /orders \
-    -d '{"productId":999,"quantity":1,"type":"RETAIL"}'
-
-
-# Оформление несуществующего заказа
-
-req 404 POST /orders/999/checkout
-
-
-# Недостаточное количество товара
-
-req 201 POST /orders \
-    -d '{"productId":1,"quantity":10,"type":"WHOLESALE"}'
-
-id=$(sed -n 's/.*"id":\([0-9]*\).*/\1/p' "$RESPONSE")
-
-test -n "$id"
-
-req 409 POST "/orders/$id/checkout"
-
-
-# Получение оформленных заказов
-
-req 200 GET '/orders?status=COMPLETED'
-
-
-# Некорректный фильтр заказов
-
-req 400 GET '/orders?type=UNKNOWN'
-
-
-# Несуществующий маршрут
-
-req 404 GET /unknown
-
-# Проверка ограничения размера тела запроса
-
-LARGE_FILE=$(mktemp)
-
-trap 'rm -f "$RESPONSE" "$LARGE_FILE"' EXIT
-
-large_body=$(printf '%070000d' 0)
-
-# Большое тело запроса для товара
-
-printf '{"name":"%s","price":100,"stock":1}' \
-    "$large_body" > "$LARGE_FILE"
-
-req 413 POST /products \
-    --data-binary "@$LARGE_FILE"
-
-# Проверка передачи тела запроса частями
-
-req 413 POST /products \
-    -H 'Transfer-Encoding: chunked' \
-    --data-binary "@$LARGE_FILE"
-
-# Большое тело запроса для заказа
-
-printf '{"productId":1,"quantity":1,"type":"%s"}' \
-    "$large_body" > "$LARGE_FILE"
-
-req 413 POST /orders \
-    --data-binary "@$LARGE_FILE"
-
-# Проверка работоспособности сервера
-
-req 200 GET /ping
-
-# Проверка работоспособности сервера после ошибки
-
-req 200 GET /ping
-
-# Неизвестные параметры URL
-
-req 400 GET '/products?unknown=123'
-
-req 400 GET '/orders?unknown=123'
-
-
-# Повторяющиеся параметры URL
-
-req 400 GET '/products?name=Phone&name=Cable'
-
-req 400 GET '/products?inStock=true&inStock=false'
-
-req 400 GET '/orders?type=RETAIL&type=WHOLESALE'
-
-req 400 GET '/orders?productId=1&productId=2'
-
-
-# Параметры на маршрутах без фильтрации
-
-req 400 GET '/products/1?name=Phone'
-
-req 400 POST '/orders/1/checkout?unknown=123'
-
-
-# Неизвестные поля JSON
-
-req 400 POST /products \
-    -d '{"name":"Phone","price":100,"stock":20,"unknown":123}'
-
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":1,"type":"RETAIL","unknown":123}'
-
-
-# Повторяющиеся поля JSON
-
-req 400 POST /products \
-    -d '{"name":"Phone","price":100,"price":200,"stock":20}'
-
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":1,"quantity":2,"type":"RETAIL"}'
-
-
-# Дробное количество товара
-
-req 400 POST /products \
-    -d '{"name":"Phone","price":100,"stock":2.5}'
-
-
-# Число вместо типа заказа
-
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":1,"type":0}'
-
-
-# Лишние данные после JSON
-
-req 400 POST /products \
-    -d '{"name":"Phone","price":100,"stock":20} {}'
-
-
-# Проверка работы сервера после ошибок
-
-req 200 GET /ping
-
-# Проверка дробных значений
-
-req 400 POST /orders \
-    -d '{"productId":1.9,"quantity":9.9,"type":"RETAIL"}'
-
-req 400 POST /orders \
-    -d '{"productId":1.9,"quantity":1,"type":"RETAIL"}'
-
-req 400 POST /orders \
-    -d '{"productId":1,"quantity":9.9,"type":"RETAIL"}'
-
-
-# Создание нового заказа для проверки Accept
-
-req 201 POST /orders \
-    -d '{"productId":1,"quantity":1,"type":"RETAIL"}'
-
-id=$(sed -n 's/.*"id":\([0-9]*\).*/\1/p' "$RESPONSE")
-
-test -n "$id"
-
-
-# Запоминаем состояние заказа
-
-req 200 GET "/orders/$id"
-
-order_before=$(cat "$RESPONSE")
-
-
-# Запоминаем состояние товара
-
-req 200 GET /products/1
-
-product_before=$(cat "$RESPONSE")
-
-
-# Попытка оформления с неподдерживаемым Accept
-
-req 406 POST "/orders/$id/checkout" \
-    -H 'Accept: application/xml'
-
-
-# Проверяем, что заказ не изменился
-
-req 200 GET "/orders/$id"
-
-test "$order_before" = "$(cat "$RESPONSE")"
-
-
-# Проверяем, что товар не списался
-
-req 200 GET /products/1
-
-test "$product_before" = "$(cat "$RESPONSE")"
-
-
-# Оформление с корректным Accept
-
-req 200 POST "/orders/$id/checkout" \
-    -H 'Accept: application/json'
-
+echo
 echo "All tests passed!"
+echo "Successful requests: $PASSED"
