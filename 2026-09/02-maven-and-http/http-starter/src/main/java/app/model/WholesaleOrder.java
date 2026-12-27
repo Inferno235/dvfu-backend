@@ -7,7 +7,7 @@ import static app.exception.ShopException.Kind.INVALID;
 
 public class WholesaleOrder extends Order {
 
-    public WholesaleOrder(int id, int productId, int quantity) {
+    public WholesaleOrder(Integer id, int productId, int quantity) {
         super(id, productId, quantity);
     }
 
