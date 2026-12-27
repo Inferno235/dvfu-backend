@@ -17,7 +17,21 @@ import java.util.Optional;
 public interface ProductJpaRepository
         extends JpaRepository<ProductEntity, Integer> {
 
-    List<ProductEntity> findAllByOrderByIdAsc();
+    @Query("""
+        SELECT p FROM ProductEntity p
+        WHERE
+            (:name IS NULL OR
+                LOCATE(LOWER(:name), LOWER(p.name)) > 0)
+            AND
+            (:inStock IS NULL
+                OR (:inStock = true AND p.stock > 0)
+                OR (:inStock = false AND p.stock = 0))
+        ORDER BY p.id
+        """)
+    List<ProductEntity> findFiltered(
+            @Param("name") String name,
+            @Param("inStock") Boolean inStock
+    );
 
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

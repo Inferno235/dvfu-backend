@@ -70,10 +70,22 @@ class ShopServiceTest {
                         ))
                 );
 
-        when(productRepository.findAllByOrderByIdAsc())
-                .thenAnswer(invocation ->
-                        new ArrayList<>(products.values())
-                );
+        when(productRepository.findFiltered(
+                nullable(String.class),
+                nullable(Boolean.class)
+        )).thenAnswer(invocation -> {
+            String name = invocation.getArgument(0);
+            Boolean inStock = invocation.getArgument(1);
+
+            return products.values().stream()
+                    .filter(p -> name == null ||
+                            p.getName().toLowerCase(Locale.ROOT)
+                                    .contains(name.toLowerCase(Locale.ROOT)))
+                    .filter(p -> inStock == null ||
+                            (p.getStock() > 0) == inStock)
+                    .sorted(Comparator.comparingInt(ProductEntity::getId))
+                    .toList();
+        });
 
         doAnswer(invocation -> {
             ProductEntity entity = invocation.getArgument(0);
@@ -110,10 +122,25 @@ class ShopServiceTest {
                         ))
                 );
 
-        when(orderRepository.findAllWithProducts())
-                .thenAnswer(invocation ->
-                        new ArrayList<>(orders.values())
-                );
+        when(orderRepository.findFilteredWithProducts(
+                nullable(OrderType.class),
+                nullable(OrderStatus.class),
+                nullable(Integer.class)
+        )).thenAnswer(invocation -> {
+            OrderType type = invocation.getArgument(0);
+            OrderStatus status = invocation.getArgument(1);
+            Integer productId = invocation.getArgument(2);
+
+            return orders.values().stream()
+                    .filter(o -> type == null ||
+                            o.getType() == type)
+                    .filter(o -> status == null ||
+                            o.getStatus() == status)
+                    .filter(o -> productId == null ||
+                            o.getProduct().getId().equals(productId))
+                    .sorted(Comparator.comparingInt(OrderEntity::getId))
+                    .toList();
+        });
 
         when(orderRepository.existsByProduct_Id(anyInt()))
                 .thenAnswer(invocation -> {
@@ -631,8 +658,23 @@ class ShopServiceTest {
         assertEquals(product, result.getFirst().product());
 
         verify(orderRepository, times(1))
-                .findAllWithProducts();
+                .findFilteredWithProducts(null, null, null);
     }
+
+    @Test
+    void shouldRejectProductNameWithNullCharacter() {
+        assertThrows(
+                ShopException.class,
+                () -> service.createProduct(
+                        "a\0b",
+                        BigDecimal.ONE,
+                        2
+                )
+        );
+
+        assertTrue(service.products(null, null).isEmpty());
+    }
+
 
     @Test
     void shouldRejectInvalidCheckoutPrice() {

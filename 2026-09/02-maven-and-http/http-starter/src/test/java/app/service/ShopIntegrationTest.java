@@ -23,11 +23,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
+
+import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -46,12 +46,6 @@ class ShopIntegrationTest {
 
     @Autowired
     private EntityManagerFactory entityManagerFactory;
-
-    @Autowired
-    private PlatformTransactionManager transactionManager;
-
-    @PersistenceContext
-    private EntityManager entityManager;
 
     @BeforeEach
     void setUp() {
@@ -244,35 +238,76 @@ class ShopIntegrationTest {
                 OrderType.RETAIL
         );
 
-        TransactionTemplate transaction =
-                new TransactionTemplate(transactionManager);
+        try {
+            jdbcTemplate.execute("""
+                CREATE FUNCTION test_fail_checkout()
+                RETURNS trigger AS $$
+                DECLARE
+                    current_stock INTEGER;
+                BEGIN
+                    SELECT stock INTO current_stock
+                    FROM products
+                    WHERE id = NEW.product_id;
 
-        assertThrows(
-                ForcedFailure.class,
-                () -> transaction.executeWithoutResult(status -> {
+                    IF current_stock IS DISTINCT FROM 17 THEN
+                        RAISE EXCEPTION
+                            'Product stock was not updated';
+                    END IF;
 
-                    service.checkout(order.getId());
+                    RAISE EXCEPTION USING
+                        ERRCODE = '23514',
+                        MESSAGE = 'Forced checkout failure';
 
-                    entityManager.flush();
+                    RETURN NEW;
+                END;
+                $$ LANGUAGE plpgsql
+                """);
 
-                    Integer stock = jdbcTemplate.queryForObject(
-                            "SELECT stock FROM products WHERE id = ?",
-                            Integer.class,
-                            product.id()
-                    );
+            jdbcTemplate.execute("""
+                CREATE CONSTRAINT TRIGGER test_checkout_failure
+                AFTER UPDATE ON orders
+                DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW
+                WHEN (
+                    OLD.status = 'NEW'
+                    AND NEW.status = 'COMPLETED'
+                )
+                EXECUTE FUNCTION test_fail_checkout()
+                """);
 
-                    String orderStatus = jdbcTemplate.queryForObject(
-                            "SELECT status FROM orders WHERE id = ?",
-                            String.class,
-                            order.getId()
-                    );
+            RuntimeException exception = assertThrows(
+                    RuntimeException.class,
+                    () -> service.checkout(order.getId())
+            );
 
-                    assertEquals(17, stock);
-                    assertEquals("COMPLETED", orderStatus);
+            Throwable cause = exception;
 
-                    throw new ForcedFailure();
-                })
-        );
+            while (cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+
+            SQLException sqlException = assertInstanceOf(
+                    SQLException.class,
+                    cause
+            );
+
+            assertEquals("23514", sqlException.getSQLState());
+
+            assertTrue(
+                    sqlException.getMessage()
+                            .contains("Forced checkout failure")
+            );
+
+        } finally {
+            jdbcTemplate.execute("""
+                DROP TRIGGER IF EXISTS
+                test_checkout_failure ON orders
+                """);
+
+            jdbcTemplate.execute("""
+                DROP FUNCTION IF EXISTS test_fail_checkout()
+                """);
+        }
 
         Product savedProduct = service.product(product.id());
         Order savedOrder = service.order(order.getId());
@@ -456,6 +491,85 @@ class ShopIntegrationTest {
         }
     }
 
+    @Test
+    void shouldPreserveCheckoutTimestamp() {
+        Product product = createProduct("Phone", 20);
+
+        Order order = service.createOrder(
+                product.id(),
+                2,
+                OrderType.RETAIL
+        );
+
+        Order completed = service.checkout(order.getId());
+
+        Order saved = service.order(order.getId());
+
+        assertNotNull(completed.getCompletedAt());
+
+        assertEquals(
+                completed.getCompletedAt(),
+                saved.getCompletedAt()
+        );
+    }
+
+    @Test
+    void shouldFilterProductsInDatabase() {
+        Product phone = createProduct("Phone", 20);
+
+        createProduct("Phone Case", 0);
+        createProduct("Laptop", 30);
+
+        List<Product> result = service.products(
+                "PHONE",
+                true
+        );
+
+        assertEquals(1, result.size());
+        assertEquals(phone.id(), result.getFirst().id());
+    }
+
+    @Test
+    void shouldFilterOrdersInDatabase() {
+        Product first = createProduct("Phone", 20);
+        Product second = createProduct("Laptop", 30);
+
+        Order expected = service.createOrder(
+                first.id(), 2, OrderType.RETAIL
+        );
+
+        service.createOrder(
+                first.id(), 10, OrderType.WHOLESALE
+        );
+
+        service.createOrder(
+                second.id(), 2, OrderType.RETAIL
+        );
+
+        Statistics statistics = entityManagerFactory
+                .unwrap(SessionFactory.class)
+                .getStatistics();
+
+        statistics.clear();
+
+        List<OrderDetails> result = service.ordersWithProducts(
+                OrderType.RETAIL,
+                OrderStatus.NEW,
+                first.id()
+        );
+
+        assertEquals(1, result.size());
+
+        assertEquals(
+                expected.getId(),
+                result.getFirst().order().getId()
+        );
+
+        assertEquals(1L, statistics.getPrepareStatementCount());
+
+        assertEquals(2L, statistics.getEntityLoadCount());
+    }
+
     private Product createProduct(String name, int stock) {
         return service.createProduct(
                 name,
@@ -464,6 +578,7 @@ class ShopIntegrationTest {
         );
     }
 
-    private static class ForcedFailure extends RuntimeException {
-    }
+
+
+
 }

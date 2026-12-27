@@ -6,11 +6,13 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 
+import java.time.temporal.ChronoUnit;
+
 import static app.exception.ShopException.Kind.*;
 
 public abstract class Order {
 
-    private final int id;
+    private Integer id;
     private final int productId;
     private final int quantity;
 
@@ -20,14 +22,14 @@ public abstract class Order {
     private Instant completedAt;
 
 
-    protected Order(int id, int productId, int quantity) {
+    protected Order(Integer id, int productId, int quantity) {
         this.id = id;
         this.productId = productId;
         this.quantity = quantity;
     }
 
 
-    public int getId() {
+    public Integer getId() {
         return id;
     }
 
@@ -60,7 +62,7 @@ public abstract class Order {
 
 
     public static Order create(
-            int id,
+            Integer id,
             int productId,
             int quantity,
             OrderType type
@@ -89,7 +91,7 @@ public abstract class Order {
 
 
     public static Order restore(
-            int id,
+            Integer id,
             int productId,
             int quantity,
             OrderType type,
@@ -136,9 +138,34 @@ public abstract class Order {
                 .multiply(multiplier())
                 .setScale(2, RoundingMode.HALF_UP);
 
-        completedAt = Instant.now();
+        completedAt = Instant.now()
+                .truncatedTo(ChronoUnit.MICROS);
 
         status = OrderStatus.COMPLETED;
+    }
+
+    public void assignId(int id) {
+        if (this.id != null) {
+            throw new IllegalStateException(
+                    "Order already has an ID"
+            );
+        }
+
+        if (id <= 0) {
+            throw new IllegalArgumentException(
+                    "Invalid order ID"
+            );
+        }
+
+        this.id = id;
+    }
+
+    public static Order create(
+            int productId,
+            int quantity,
+            OrderType type
+    ) {
+        return create(null, productId, quantity, type);
     }
 
 

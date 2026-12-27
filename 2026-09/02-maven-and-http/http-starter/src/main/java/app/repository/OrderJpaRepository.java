@@ -1,6 +1,8 @@
 package app.repository;
 
 import app.entity.OrderEntity;
+import app.model.OrderType;
+import app.model.OrderStatus;
 
 import jakarta.persistence.LockModeType;
 
@@ -21,9 +23,19 @@ public interface OrderJpaRepository
             SELECT o
             FROM OrderEntity o
             JOIN FETCH o.product
+            WHERE
+                (:type IS NULL OR o.type = :type)
+                AND
+                (:status IS NULL OR o.status = :status)
+                AND
+                (:productId IS NULL OR o.product.id = :productId)
             ORDER BY o.id
             """)
-    List<OrderEntity> findAllWithProducts();
+    List<OrderEntity> findFilteredWithProducts(
+            @Param("type") OrderType type,
+            @Param("status") OrderStatus status,
+            @Param("productId") Integer productId
+    );
 
 
     @Query("""

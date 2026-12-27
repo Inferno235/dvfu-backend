@@ -4,10 +4,16 @@ import jakarta.validation.constraints.*;
 
 import java.math.BigDecimal;
 
+import jakarta.validation.constraints.Pattern;
+
 public record ProductRequest(
 
         @NotBlank
         @Size(max = 200)
+        @Pattern(
+                regexp = "[^\\x00]*",
+                message = "Name must not contain NUL characters"
+        )
         String name,
 
         @NotNull

@@ -159,6 +159,30 @@ request GET /products/abc 400
 
 request PATCH "/products/$PRODUCT_ID" 405
 
+request POST /products 400 \
+    '{"name":123,"price":1,"stock":2}'
+
+request POST /products 400 \
+    '{"name":12.5,"price":1,"stock":2}'
+
+request POST /products 400 \
+    '{"name":true,"price":1,"stock":2}'
+
+request POST /products 400 \
+    '{"name":[],"price":1,"stock":2}'
+
+request POST /products 400 \
+    '{"name":{},"price":1,"stock":2}'
+
+request PUT "/products/$PRODUCT_ID" 400 \
+    '{"name":123,"price":1,"stock":2}'
+
+request POST /products 400 \
+    '{"name":"a\u0000b","price":1,"stock":2}'
+
+request PUT "/products/$PRODUCT_ID" 400 \
+    '{"name":"a\u0000b","price":1,"stock":2}'
+
 echo "=== ORDERS ==="
 
 request POST /orders 201 \

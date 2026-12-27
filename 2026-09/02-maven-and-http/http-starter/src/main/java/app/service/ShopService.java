@@ -16,7 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Locale;
 
 import static app.exception.ShopException.Kind.*;
 
@@ -62,20 +61,20 @@ public class ShopService {
             String name,
             Boolean inStock
     ) {
+        if (name != null && name.indexOf('\0') >= 0) {
+            throw new ShopException(
+                    INVALID,
+                    "Invalid product name filter"
+            );
+        }
 
         return productRepository
-                .findAllByOrderByIdAsc()
+                .findFiltered(name, inStock)
                 .stream()
-                .filter(p -> name == null ||
-                        p.getName().toLowerCase(Locale.ROOT)
-                                .contains(
-                                        name.toLowerCase(Locale.ROOT)
-                                ))
-                .filter(p -> inStock == null ||
-                        (p.getStock() > 0) == inStock)
                 .map(this::toProduct)
                 .toList();
     }
+
 
 
     public List<Order> orders(
@@ -83,19 +82,13 @@ public class ShopService {
             OrderStatus status,
             Integer productId
     ) {
-
         return orderRepository
-                .findAllWithProducts()
+                .findFilteredWithProducts(type, status, productId)
                 .stream()
-                .filter(o -> type == null ||
-                        o.getType() == type)
-                .filter(o -> status == null ||
-                        o.getStatus() == status)
-                .filter(o -> productId == null ||
-                        o.getProduct().getId().equals(productId))
                 .map(this::toOrder)
                 .toList();
     }
+
 
     public OrderDetails orderDetails(int id) {
         OrderEntity entity = orderRepository
@@ -113,14 +106,9 @@ public class ShopService {
             OrderStatus status,
             Integer productId
     ) {
-        return orderRepository.findAllWithProducts()
+        return orderRepository
+                .findFilteredWithProducts(type, status, productId)
                 .stream()
-                .filter(o -> type == null ||
-                        o.getType() == type)
-                .filter(o -> status == null ||
-                        o.getStatus() == status)
-                .filter(o -> productId == null ||
-                        o.getProduct().getId().equals(productId))
                 .map(this::toOrderDetails)
                 .toList();
     }
@@ -192,20 +180,25 @@ public class ShopService {
             int quantity,
             OrderType type
     ) {
+        ProductEntity productEntity = lockProduct(productId);
 
-        ProductEntity product = lockProduct(productId);
-
-        Order.create(0, productId, quantity, type);
-
-        OrderEntity entity = new OrderEntity(
-                product,
+        Order order = Order.create(
+                productId,
                 quantity,
                 type
         );
 
-        return toOrder(
-                orderRepository.save(entity)
+        OrderEntity orderEntity = new OrderEntity(
+                productEntity,
+                order.getQuantity(),
+                order.getType()
         );
+
+        OrderEntity saved = orderRepository.save(orderEntity);
+
+        order.assignId(saved.getId());
+
+        return order;
     }
 
 
@@ -322,6 +315,7 @@ public class ShopService {
         if (name == null ||
                 name.isBlank() ||
                 name.length() > 200 ||
+                name.indexOf('\0') >= 0 ||
                 price == null ||
                 price.signum() <= 0 ||
                 price.scale() > 2 ||
